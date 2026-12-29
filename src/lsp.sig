@@ -8,14 +8,19 @@
    Capabilities: diagnostics (parse errors via sml-mlast), documentSymbol,
    hover, go-to-definition, and document formatting (delegated to sml-fmt).
 
-   Lifecycle: requests before `initialize` get error -32002, requests after
-   `shutdown` get -32600, and nothing is answered after `exit`. Notifications
-   other than `exit` are dropped in those phases. *)
+   Lifecycle: from `uninitialized` (where `serve` starts), requests before
+   `initialize` get error -32002. In every session, requests after `shutdown`
+   get -32600 and nothing is answered after `exit`. Notifications other than
+   `exit` are dropped in those phases. *)
 
 signature LSP =
 sig
   type state
+
+  (* No open documents. `initial` accepts any request at once; `uninitialized`
+     waits for the `initialize` request first, as LSP requires of a server. *)
   val initial : state
+  val uninitialized : state
 
   (* Process one JSON-RPC message (request or notification) given as text;
      return the updated state and the serialized output messages (responses

@@ -22,6 +22,5 @@ val outs = Lsp.run Lsp.initial transcript
 val () = List.app (fn s => print (s ^ "\n")) outs
 
 val () = print "\n=== diagnostics on a broken document ===\n"
-val (ready, _) = Lsp.handleMsg Lsp.initial (List.hd transcript)
-val (_, diags) = Lsp.handleMsg ready (didOpen "val x = (")
+val (_, diags) = Lsp.handleMsg Lsp.initial (didOpen "val x = (")
 val () = List.app (fn s => print (s ^ "\n")) diags

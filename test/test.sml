@@ -18,13 +18,11 @@ struct
     "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":"
     ^ "{\"textDocument\":{\"uri\":\"" ^ uri ^ "\",\"text\":\"" ^ text ^ "\"}}}"
 
-  (* a server that has been through `initialize` *)
-  val ready =
-    #1 (Lsp.handleMsg Lsp.initial
-          "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{}}")
+  fun openState () =
+    let val (st, _) = Lsp.handleMsg Lsp.initial (didOpen "val x = 1\\nfun id y = y\\n")
+    in st end
 
-  fun openWith text = #1 (Lsp.handleMsg ready (didOpen text))
-  fun openState () = openWith "val x = 1\\nfun id y = y\\n"
+  fun openWith text = #1 (Lsp.handleMsg Lsp.initial (didOpen text))
 
   (* one-shot: feed a single message to the given state, return first output *)
   fun out1 st msg =
@@ -116,17 +114,17 @@ struct
 
       val () = section "lifecycle"
       val () = checkGolden "initialize" (out1 Lsp.initial initReq, initResp)
-      val () = checkGolden "shutdown" (out1 ready shutdownReq, shutdownResp)
+      val () = checkGolden "shutdown" (out1 Lsp.initial shutdownReq, shutdownResp)
       val () = check "initialized notification has no response"
-                 (#2 (Lsp.handleMsg ready
+                 (#2 (Lsp.handleMsg Lsp.initial
                         "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}") = [])
 
       val () = section "diagnostics"
       val () = checkGolden "didOpen valid -> empty diagnostics"
-                 (out1 ready didOpenValid, diagValidResp)
+                 (out1 Lsp.initial didOpenValid, diagValidResp)
       val () = check "didOpen invalid -> severity 1"
-                 (has "\"severity\":1" (out1 ready didOpenBad)
-                  andalso has "publishDiagnostics" (out1 ready didOpenBad))
+                 (has "\"severity\":1" (out1 Lsp.initial didOpenBad)
+                  andalso has "publishDiagnostics" (out1 Lsp.initial didOpenBad))
 
       val () = section "documentSymbol"
       val () = checkGolden "two symbols" (out1 st symReq, symResp)
@@ -146,16 +144,16 @@ struct
 
       val () = section "errors"
       val () = checkGolden "unknown request -> -32601"
-                 (out1 ready unknownReq, unknownResp)
+                 (out1 Lsp.initial unknownReq, unknownResp)
       val () = check "unknown notification -> silent"
-                 (#2 (Lsp.handleMsg ready
+                 (#2 (Lsp.handleMsg Lsp.initial
                         "{\"jsonrpc\":\"2.0\",\"method\":\"$/foo\",\"params\":{}}") = [])
 
       val () = section "large integers (boundary)"
       val () = checkGolden "id > 2^31 round-trips in result"
                  (out1 Lsp.initial bigIdReq, bigIdResp)
       val () = checkGolden "id > 2^31 round-trips in error"
-                 (out1 ready bigIdUnknownReq, bigIdUnknownResp)
+                 (out1 Lsp.initial bigIdUnknownReq, bigIdUnknownResp)
       val () = check "huge position line handled, no overflow"
                  (let val res = out1 st bigLineHoverReq
                   in has "\"jsonrpc\":\"2.0\"" res andalso has "\"id\":8" res
@@ -187,10 +185,18 @@ struct
                  "val c = #\\\"\\\\\\\"\\\" (* note *)"
       val () = formats "comment opener inside a string is no comment"
                  "val s = \\\"(* no *)\\\""
+      (* The backslash that closes a gap does not escape the next character, and
+         \^\ is one escape, so both strings end at the quote that follows. *)
+      val () = refuses "comment after a string ending in a gap"
+                 "val s = \\\"a\\\\\\n  \\\\\\\" (* note *)"
+      val () = refuses "comment after a string ending in \\^\\"
+                 "val s = \\\"\\\\^\\\\\\\" (* note *)"
+      val () = formats "comment opener in a string after one ending in a gap"
+                 "val s = \\\"a\\\\\\n  \\\\\\\" val t = \\\"(* no *)\\\""
 
       val () = section "handler never raises"
       val () = check "escape \\999 -> a diagnostic"
-                 (let val res = out1 ready (didOpen "val s = \\\"\\\\999\\\"")
+                 (let val res = out1 Lsp.initial (didOpen "val s = \\\"\\\\999\\\"")
                   in has "publishDiagnostics" res andalso has "\"severity\":1" res end)
       val () = check "hover at character -1 -> -32602"
                  (errorIs ~32602 (out1 st (hoverReq' ("0", "-1"))))
@@ -216,6 +222,8 @@ struct
       val () = checkNames "fun 'a op ++ (a : 'a, b) = a" ["++"]
       val () = checkNames "val rec op g = fn x => x" ["g"]
       val () = checkNames "val record = 1 val opt = 2" ["record", "opt"]
+      val () = checkNames "val s = \\\"\\\\ \\\\\\\" val t = 1" ["s", "t"]
+      val () = checkNames "val s = \\\"\\\\^\\\\\\\" val t = 1" ["s", "t"]
       val () = check "position is that of the name, not of rec"
                  (has "\"start\":{\"line\":0,\"character\":8},\"end\":{\"line\":0,\"character\":9}"
                     (ask "val rec f = fn x => x" symReq))
@@ -225,31 +233,35 @@ struct
       val exitNote = "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"
       val down = after st [shutdownReq]
       val () = check "request before initialize -> -32002"
-                 (errorIs ~32002 (out1 Lsp.initial symReq))
+                 (errorIs ~32002 (out1 Lsp.uninitialized symReq))
       val () = check "notification before initialize is dropped"
-                 (noReply Lsp.initial didOpenValid
+                 (noReply Lsp.uninitialized didOpenValid
                   andalso has "\"result\":[]"
-                            (out1 (after Lsp.initial [didOpenValid, initReq]) symReq))
+                            (out1 (after Lsp.uninitialized [didOpenValid, initReq]) symReq))
       val () = check "request after shutdown -> -32600" (errorIs ~32600 (out1 down symReq))
       val () = check "notification after shutdown is dropped" (noReply down didOpenValid)
       val () = check "nothing is answered after exit"
                  (noReply (after down [exitNote]) symReq
                   andalso noReply (after st [exitNote]) symReq
-                  andalso noReply (after Lsp.initial [exitNote]) initReq)
+                  andalso noReply (after Lsp.uninitialized [exitNote]) initReq)
+      val () = check "initial needs no initialize, uninitialized accepts it"
+                 (has "\"result\":[" (out1 Lsp.initial symReq)
+                  andalso has "\"result\":[]"
+                            (out1 (after Lsp.uninitialized [initReq]) symReq))
 
       val () = section "malformed messages"
       val () = checkGolden "invalid JSON -> -32700, id null"
-                 (out1 ready "{",
+                 (out1 Lsp.initial "{",
                   "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error\"}}")
-      val () = check "array -> -32600" (errorIs ~32600 (out1 ready "[1]"))
+      val () = check "array -> -32600" (errorIs ~32600 (out1 Lsp.initial "[1]"))
       val () = check "id without method -> -32600 with that id"
-                 (let val res = out1 ready "{\"jsonrpc\":\"2.0\",\"id\":6}"
+                 (let val res = out1 Lsp.initial "{\"jsonrpc\":\"2.0\",\"id\":6}"
                   in errorIs ~32600 res andalso has "\"id\":6" res end)
       val () = check "method that is not a string -> -32600"
-                 (errorIs ~32600 (out1 ready "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":5}"))
+                 (errorIs ~32600 (out1 Lsp.initial "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":5}"))
       val () = check "client responses are ignored"
-                 (noReply ready "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":null}"
-                  andalso noReply ready "{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":1,\"message\":\"\"}}")
+                 (noReply Lsp.initial "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":null}"
+                  andalso noReply Lsp.initial "{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":1,\"message\":\"\"}}")
 
       val () = section "invalid params"
       fun bare method =

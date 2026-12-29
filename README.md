@@ -19,7 +19,7 @@ and [`sml-json`](https://github.com/sjqtentacles/sml-json) (JSON-RPC encoding).
 
 | LSP request                    | Behaviour |
 | ------------------------------ | --------- |
-| `initialize` / `shutdown`      | lifecycle handshake, advertises capabilities; requests before `initialize` get `-32002`, after `shutdown` `-32600` |
+| `initialize` / `shutdown`      | lifecycle handshake, advertises capabilities; under `serve`, requests before `initialize` get `-32002`; requests after `shutdown` get `-32600` |
 | `exit`                         | ends `serve`; nothing is answered afterwards |
 | `textDocument/didOpen`/`didChange` | stores the document, publishes diagnostics |
 | `textDocument/publishDiagnostics`  | parse errors from `sml-mlast` (severity 1) |
@@ -32,7 +32,8 @@ and [`sml-json`](https://github.com/sjqtentacles/sml-json) (JSON-RPC encoding).
 
 ```sml
 type state
-val initial   : state
+val initial   : state          (* accepts requests at once *)
+val uninitialized : state      (* waits for `initialize`; `serve` starts here *)
 val handleMsg : state -> string -> state * string list  (* pure core *)
 val run       : state -> string list -> string list     (* fold a transcript *)
 val serve     : unit -> unit                             (* impure stdio loop *)
@@ -62,7 +63,7 @@ make all-tests   # both compilers
 make example     # run a sample transcript through the server core
 ```
 
-Both compilers report `58 passed, 0 failed` with byte-identical output. The
+Both compilers report `64 passed, 0 failed` with byte-identical output. The
 suite pins golden JSON-RPC responses for the lifecycle, diagnostics,
 documentSymbol, hover, go-to-definition, formatting, and error handling.
 

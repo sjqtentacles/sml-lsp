@@ -55,7 +55,8 @@ struct
   datatype phase = Starting | Running | ShutDown | Exited of bool
 
   type state = { docs : (string * string) list, phase : phase }
-  val initial = { docs = [], phase = Starting } : state
+  val initial = { docs = [], phase = Running } : state
+  val uninitialized = { docs = [], phase = Starting } : state
 
   fun setPhase ({docs, ...} : state, p) = { docs = docs, phase = p } : state
   fun putDoc ({docs, phase} : state, uri, text) =
@@ -87,7 +88,23 @@ struct
              else go (i + 1, k + utf16Units c) end
     in go (0, 0) end
 
-  (* ---- comments ---- *)
+  (* ---- string escapes and comments ---- *)
+
+  (* Index just past the escape whose backslash is at `i`: a gap `\ ... \`,
+     a control escape `\^c`, or a backslash and one character. *)
+  fun escapeEnd (s, i) =
+    let
+      val n = String.size s
+      fun gap j =
+        if j < n andalso Char.isSpace (String.sub (s, j)) then gap (j + 1)
+        else if j < n andalso String.sub (s, j) = #"\\" then j + 1
+        else j
+    in
+      if i + 1 >= n then n
+      else if Char.isSpace (String.sub (s, i + 1)) then gap (i + 1)
+      else if String.sub (s, i + 1) = #"^" then Int.min (i + 3, n)
+      else i + 2
+    end
 
   (* Does the source hold a comment (outside string and char literals)? *)
   fun hasComment s =
@@ -101,7 +118,7 @@ struct
         else code (i + 1)
       and str i =
         if i >= n then false
-        else if ch i = #"\\" then str (i + 2)
+        else if ch i = #"\\" then str (escapeEnd (s, i))
         else if ch i = #"\"" then code (i + 1)
         else str (i + 1)
     in code 0 end
@@ -146,7 +163,9 @@ struct
          let
            fun go () =
              if !i >= n then ()
-             else if cur () = #"\\" then (adv (); if !i < n then adv () else (); go ())
+             else if cur () = #"\\" then
+               let val e = escapeEnd (src, !i)
+               in while !i < e do adv (); go () end
              else if cur () = #"\"" then adv ()
              else (adv (); go ())
          in go () end)
@@ -386,7 +405,7 @@ struct
 
   (* ---- dispatch ---- *)
 
-  (* Requests and notifications of an initialized server. *)
+  (* Requests and notifications in the Running phase. *)
   fun dispatch (state, j, method, idOpt) =
     let
       fun reply result = (state, [serialize (respObj (idOpt, result))])
@@ -468,7 +487,7 @@ struct
 
   fun serveStatus () =
     let
-      val st = ref initial
+      val st = ref uninitialized
       fun readHeaders len =
         case TextIO.inputLine TextIO.stdIn of
             NONE => NONE
