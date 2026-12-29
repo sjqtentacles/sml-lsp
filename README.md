@@ -19,13 +19,14 @@ and [`sml-json`](https://github.com/sjqtentacles/sml-json) (JSON-RPC encoding).
 
 | LSP request                    | Behaviour |
 | ------------------------------ | --------- |
-| `initialize` / `shutdown`      | lifecycle handshake, advertises capabilities |
+| `initialize` / `shutdown`      | lifecycle handshake, advertises capabilities; requests before `initialize` get `-32002`, after `shutdown` `-32600` |
+| `exit`                         | ends `serve`; nothing is answered afterwards |
 | `textDocument/didOpen`/`didChange` | stores the document, publishes diagnostics |
 | `textDocument/publishDiagnostics`  | parse errors from `sml-mlast` (severity 1) |
 | `textDocument/documentSymbol`  | top-level `val`/`fun`/`type`/`structure`/… symbols |
 | `textDocument/hover`           | kind + name of the identifier under the cursor |
 | `textDocument/definition`      | jumps to the declaring occurrence in the file |
-| `textDocument/formatting`      | a whole-document edit produced by `sml-fmt` |
+| `textDocument/formatting`      | a whole-document edit produced by `sml-fmt`; a document with comments is refused (`-32803`), as `sml-fmt` would delete them |
 
 ## API
 
@@ -35,6 +36,7 @@ val initial   : state
 val handleMsg : state -> string -> state * string list  (* pure core *)
 val run       : state -> string list -> string list     (* fold a transcript *)
 val serve     : unit -> unit                             (* impure stdio loop *)
+val serveStatus : unit -> OS.Process.status              (* same, with exit status *)
 ```
 
 ## Install (smlpkg)
@@ -60,9 +62,12 @@ make all-tests   # both compilers
 make example     # run a sample transcript through the server core
 ```
 
-Both compilers report `16 passed, 0 failed` with byte-identical output. The
+Both compilers report `58 passed, 0 failed` with byte-identical output. The
 suite pins golden JSON-RPC responses for the lifecycle, diagnostics,
 documentSymbol, hover, go-to-definition, formatting, and error handling.
+
+Columns are UTF-16 code units, the LSP default. Malformed messages are answered
+with `-32700` or `-32600`, and missing or malformed parameters with `-32602`.
 
 JSON-RPC integer ids and positions are carried through the vendored `sml-json`
 AST as arbitrary-precision `IntInf.int`, so an id past 2^31 (e.g. a millisecond
