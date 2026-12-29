@@ -335,6 +335,15 @@ struct
                  ("val s = \\\"\195\169\240\157\132\158\\\" )", (0, 14, 0, 15))
       val () = checkDiag "illegal multi-byte character"
                  ("val \195\169 = 1", (0, 4, 0, 5))
+      fun checkMsg name (text, expected) =
+        check name (has ("\"message\":\"" ^ expected ^ "\"")
+                      (out1 Lsp.initial (didOpen text)))
+      val () = checkMsg "its message holds the whole character"
+                 ("val \195\169 = 1", "lex error: illegal character: \195\169")
+      val () = checkMsg "the same after a backslash"
+                 ("val s = \\\"\\\\\240\159\152\128\\\"", "lex error: bad escape: \\\\\240\159\152\128")
+      val () = checkMsg "a byte that is not UTF-8 is escaped"
+                 ("val \233 = 1", "lex error: illegal character: \\\\233")
 
       val () = section "definition follows scope"
       (* `at` is (line, character); `target` (line, start, end), NONE for null *)
