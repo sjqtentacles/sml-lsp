@@ -294,6 +294,13 @@ struct
     handle Lexer.Lex _ => Unparsed
          | Parser.Parse _ => Unparsed
 
+  (* Without a tree there are no scopes: the first declaration with the name
+     under the cursor. *)
+  fun guess (text, ln, chr) =
+    Option.mapPartial
+      (fn name => List.find (fn s => #name s = name) (scanSymbols text))
+      (identAt (text, ln, chr))
+
   (* ---- diagnostics from the sml-mlast parser ---- *)
 
   fun mkDiag (range, msg) =
@@ -402,11 +409,7 @@ struct
                     contents (kind ^ " " ^ name)
                 | Parsed _ => word ()
                 | Unparsed =>
-                    (* no scopes: the first declaration with that name *)
-                    (case Option.mapPartial
-                            (fn name => List.find (fn s => #name s = name)
-                                          (scanSymbols text))
-                            (identAt (text, ln, ch)) of
+                    (case guess (text, ln, ch) of
                          SOME s => contents (#kind s ^ " " ^ #name s)
                        | NONE => word ())
             end
@@ -421,11 +424,20 @@ struct
       case getDoc (st, uri) of
           NONE => JNull
         | SOME text =>
-            (* Unresolved or unparsed: null rather than a guess by name. *)
-            (case useAt (text, ln, ch) of
-                 Parsed (SOME { def = SOME { span, ... }, ... }) =>
-                   JObj [ ("uri", JStr uri), ("range", spanRange text span) ]
-               | _ => JNull)
+            let
+              fun location range = JObj [ ("uri", JStr uri), ("range", range) ]
+            in
+              case useAt (text, ln, ch) of
+                  Parsed (SOME { def = SOME { span, ... }, ... }) =>
+                    location (spanRange text span)
+                | Parsed _ => JNull     (* unresolved: not a guess by name *)
+                | Unparsed =>
+                    (case guess (text, ln, ch) of
+                         SOME { name, line, character, ... } =>
+                           location (jrange (line, character, line,
+                                             character + String.size name))
+                       | NONE => JNull)
+            end
     end
 
   (* The changes apply in order and each carries the full text, so the last one

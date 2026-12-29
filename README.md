@@ -63,7 +63,7 @@ make all-tests   # both compilers
 make example     # run a sample transcript through the server core
 ```
 
-Both compilers report `138 passed, 0 failed` with byte-identical output. The
+Both compilers report `140 passed, 0 failed` with byte-identical output. The
 suite pins golden JSON-RPC responses for the lifecycle, diagnostics,
 documentSymbol, hover, go-to-definition, formatting, and error handling.
 
@@ -73,8 +73,9 @@ types and modules, `S.x` into structures, signatures and functors of the same
 file, and `open`. The answer is `null`, not a guess, for Basis names and names
 from other files, for a name that an `open` of a structure declared elsewhere
 may have replaced, and for a capitalised pattern variable that may be a
-constructor from another file. Definition is also `null` while the document does
-not parse; hover then falls back to the first declaration of that name.
+constructor from another file. While the document does not parse, or uses a form
+outside the `sml-mlast` subset, both fall back to the first declaration of that
+name.
 
 Columns are UTF-16 code units, the LSP default. Malformed messages are answered
 with `-32700` or `-32600`, and missing or malformed parameters with `-32602`.

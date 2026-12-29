@@ -446,7 +446,12 @@ struct
       val () = checkDef "Basis constructor" "val nl = fn nil => nil" ((0, 19), NONE)
       val () = checkDef "record label" "val a = 1\\nval r = {a = 2}" ((1, 9), NONE)
       val () = checkDef "word in a comment" "val a = 1 (* a *)" ((0, 13), NONE)
-      val () = checkDef "document that does not parse" "val a = 1\\nval b = a )" ((1, 8), NONE)
+      val () = checkDef "document that does not parse: by name"
+                 "val a = 1\\nval b = a )" ((1, 8), SOME (0, 4, 5))
+      val () = checkDef "no such name in a document that does not parse"
+                 "val a = 1\\nval b = c )" ((1, 8), NONE)
+      val () = checkDef "valid document outside the parser's subset: by name"
+                 "abstype t = A with val a = A end\\nval b = a" ((1, 8), SOME (0, 23, 24))
       val () = checkDef "UTF-16 columns on both sides"
                  "val p = (\\\"\195\169\\\", fn q => q)" ((0, 22), SOME (0, 17, 18))
 
