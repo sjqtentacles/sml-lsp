@@ -88,6 +88,26 @@ struct
              else go (i + 1, k + utf16Units c) end
     in go (0, 0) end
 
+  (* ---- positions ---- *)
+
+  fun lineOf text ln =
+    let val lines = String.fields (fn c => c = #"\n") text
+    in if ln >= 0 andalso ln < List.length lines
+       then List.nth (lines, ln) else "" end
+
+  (* LSP coordinates to and from the byte columns of Pos. *)
+  fun fromPos text ({ line, col } : Pos.pos) =
+    let val s = lineOf text line
+    in (line, utf16Size (String.substring (s, 0, Int.min (col, String.size s)))) end
+  fun toPos text (ln, chr) : Pos.pos =
+    { line = ln, col = byteOfUtf16 (lineOf text ln, chr) }
+
+  fun spanRange text ({ lo, hi } : Pos.span) =
+    let
+      val (l1, c1) = fromPos text lo
+      val (l2, c2) = fromPos text hi
+    in jrange (l1, c1, l2, c2) end
+
   (* ---- string escapes and comments ---- *)
 
   (* Index just past the escape whose backslash is at `i`: a gap `\ ... \`,
@@ -251,11 +271,6 @@ struct
 
   (* ---- identifier under a cursor position ---- *)
 
-  fun lineOf text ln =
-    let val lines = String.fields (fn c => c = #"\n") text
-    in if ln >= 0 andalso ln < List.length lines
-       then List.nth (lines, ln) else "" end
-
   fun identAt (text, ln, chr) =
     let
       val s = lineOf text ln
@@ -268,20 +283,34 @@ struct
       val a = left p and b = right p
     in if b > a then SOME (String.substring (s, a, b - a)) else NONE end
 
+  (* The identifier at a position with its declaration under the scope rules,
+     or NONE; `Unparsed` when the document has no tree to resolve in. *)
+  datatype lookup = Unparsed | Parsed of LspScope.use option
+
+  fun useAt (text, ln, chr) =
+    let val toks = Lexer.tokenize text
+    in Parsed (LspScope.useAt (LspScope.uses (Parser.parse toks, toks),
+                               toPos text (ln, chr))) end
+    handle Lexer.Lex _ => Unparsed
+         | Parser.Parse _ => Unparsed
+
   (* ---- diagnostics from the sml-mlast parser ---- *)
 
-  fun mkDiag msg =
-    JObj [ ("range", jrange (0, 0, 0, 1)),
+  fun mkDiag (range, msg) =
+    JObj [ ("range", range),
            ("severity", JInt 1),
            ("source", JStr "sml-mlast"),
            ("message", JStr msg) ]
 
   fun diagnostics text =
-    (ignore (Parser.parseString text); [])
-    handle Parser.Parse msg => [mkDiag msg]
-         | Lexer.Lex msg => [mkDiag ("lex error: " ^ msg)]
-         (* e.g. Chr from the lexer on an out-of-range escape such as \999 *)
-         | e => [mkDiag ("parser failure: " ^ General.exnName e)]
+    (case Parser.parseStringResult text of
+         Parser.Ok _ => []
+       | Parser.Error { message, span, lexical } =>
+           [mkDiag (spanRange text span,
+                    if lexical then "lex error: " ^ message else message)])
+    (* a failure the parser does not report has no position *)
+    handle e => [mkDiag (jrange (0, 0, 0, 1),
+                         "parser failure: " ^ General.exnName e)]
 
   fun publishDiag (uri, text) =
     JObj [ ("jsonrpc", JStr "2.0"),
@@ -359,18 +388,28 @@ struct
       case getDoc (st, uri) of
           NONE => JNull
         | SOME text =>
-            (case identAt (text, ln, ch) of
-                 NONE => JNull
-               | SOME name =>
-                   let
-                     val v =
-                       case List.find (fn s => #name s = name) (scanSymbols text) of
-                           SOME s => #kind s ^ " " ^ #name s
-                         | NONE => name
-                   in JObj [ ("contents",
-                              JObj [ ("kind", JStr "plaintext"),
-                                     ("value", JStr v) ]) ]
-                   end)
+            let
+              fun contents v =
+                JObj [ ("contents", JObj [ ("kind", JStr "plaintext"),
+                                           ("value", JStr v) ]) ]
+              fun word () =
+                case identAt (text, ln, ch) of
+                    NONE => JNull
+                  | SOME name => contents name
+            in
+              case useAt (text, ln, ch) of
+                  Parsed (SOME { def = SOME { kind, name, ... }, ... }) =>
+                    contents (kind ^ " " ^ name)
+                | Parsed _ => word ()
+                | Unparsed =>
+                    (* no scopes: the first declaration with that name *)
+                    (case Option.mapPartial
+                            (fn name => List.find (fn s => #name s = name)
+                                          (scanSymbols text))
+                            (identAt (text, ln, ch)) of
+                         SOME s => contents (#kind s ^ " " ^ #name s)
+                       | NONE => word ())
+            end
     end
 
   fun defResult (st, j) =
@@ -382,16 +421,11 @@ struct
       case getDoc (st, uri) of
           NONE => JNull
         | SOME text =>
-            (case identAt (text, ln, ch) of
-                 NONE => JNull
-               | SOME name =>
-                   (case List.find (fn s => #name s = name) (scanSymbols text) of
-                        SOME s =>
-                          JObj [ ("uri", JStr uri),
-                                 ("range",
-                                  jrange (#line s, #character s, #line s,
-                                          #character s + String.size name)) ]
-                      | NONE => JNull))
+            (* Unresolved or unparsed: null rather than a guess by name. *)
+            (case useAt (text, ln, ch) of
+                 Parsed (SOME { def = SOME { span, ... }, ... }) =>
+                   JObj [ ("uri", JStr uri), ("range", spanRange text span) ]
+               | _ => JNull)
     end
 
   (* The changes apply in order and each carries the full text, so the last one

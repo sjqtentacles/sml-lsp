@@ -6,5 +6,7 @@ $(SML_LIB)/basis/basis.mlb
 ../lib/github.com/sjqtentacles/sml-fmt/sources.mlb
 ../lib/github.com/sjqtentacles/sml-json/sources.mlb
 
+scope.sig
+scope.sml
 lsp.sig
 lsp.sml

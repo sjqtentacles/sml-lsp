@@ -315,6 +315,154 @@ struct
       val () = check "format range ends at a UTF-16 column"
                  (has "\"end\":{\"line\":0,\"character\":11}"
                     (ask "val s = \\\"\195\169\\\"" fmtReq))
+
+      val () = section "diagnostic positions"
+      fun checkDiag name (text, (l1, c1, l2, c2)) =
+        let
+          fun p (l, c) = "{\"line\":" ^ Int.toString l ^ ",\"character\":" ^ Int.toString c ^ "}"
+          val expected = "\"diagnostics\":[{\"range\":{\"start\":" ^ p (l1, c1)
+                         ^ ",\"end\":" ^ p (l2, c2) ^ "}"
+          val res = out1 Lsp.initial (didOpen text)
+        in if has expected res then check name true
+           else (print ("    " ^ res ^ "\n"); check name false) end
+      val () = checkDiag "end of input" ("val x = 1\\nval y = (", (1, 9, 1, 9))
+      val () = checkDiag "unexpected token" ("val x = 1\\nval 12 = = 3", (1, 9, 1, 10))
+      val () = checkDiag "clause with another name"
+                 ("fun f 0 = 1\\n  | gg n = 2", (1, 4, 1, 6))
+      val () = checkDiag "lexer error" ("val a = 1\\nval s = \\\"\\\\999\\\"", (1, 9, 1, 13))
+      val () = checkDiag "unterminated comment" ("val a = 1\\n  (* b", (1, 2, 1, 4))
+      val () = checkDiag "UTF-16 columns"
+                 ("val s = \\\"\195\169\240\157\132\158\\\" )", (0, 14, 0, 15))
+      val () = checkDiag "illegal multi-byte character"
+                 ("val \195\169 = 1", (0, 4, 0, 5))
+
+      val () = section "definition follows scope"
+      (* `at` is (line, character); `target` (line, start, end), NONE for null *)
+      fun checkDef name text (at, target) =
+        let
+          val res = ask text (defReq at)
+          val expected =
+            case target of
+                NONE => "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":null}"
+              | SOME (l, c1, c2) =>
+                  "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"uri\":\"" ^ uri
+                  ^ "\",\"range\":{\"start\":{\"line\":" ^ Int.toString l
+                  ^ ",\"character\":" ^ Int.toString c1
+                  ^ "},\"end\":{\"line\":" ^ Int.toString l
+                  ^ ",\"character\":" ^ Int.toString c2 ^ "}}}}"
+        in checkGolden name (res, expected) end
+
+      val t = "val x = 1\\nval x = 2\\nval y = x"
+      val () = checkDef "the latest of two declarations" t ((2, 8), SOME (1, 4, 5))
+      val () = checkDef "a declaration is its own" t ((0, 4), SOME (0, 4, 5))
+      val () = checkDef "just after the name" t ((2, 9), SOME (1, 4, 5))
+      val () = checkDef "a val is not in scope in its own body"
+                 "val x = 1\\nval x = x" ((1, 8), SOME (0, 4, 5))
+      val () = checkDef "val rec is"
+                 "val f = 1\\nval rec f = fn n => f n" ((1, 20), SOME (1, 8, 9))
+      val t = "val a = 1\\nval a = 2 and b = a"
+      val () = checkDef "val ... and binds at once" t ((1, 18), SOME (0, 4, 5))
+      val t = "fun f 0 = g 1\\n  | f n = f n\\nand g n = f n"
+      val () = checkDef "fun ... and: forward" t ((0, 10), SOME (2, 4, 5))
+      val () = checkDef "fun: a later clause" t ((1, 4), SOME (0, 4, 5))
+      val () = checkDef "fun: parameter of its clause" t ((1, 12), SOME (1, 6, 7))
+      val () = checkDef "fun: another parameter" t ((2, 12), SOME (2, 6, 7))
+      val t = "val x = 1\\nval y = let val x = 2 in x end + x"
+      val () = checkDef "inside let" t ((1, 25), SOME (1, 16, 17))
+      val () = checkDef "after let" t ((1, 33), SOME (0, 4, 5))
+      val t = "val x = 1\\nlocal val x = 2 val z = x in val w = x end\\nval y = (x, z)"
+      val () = checkDef "inside local" t ((1, 37), SOME (1, 10, 11))
+      val () = checkDef "local is hidden afterwards" t ((2, 9), SOME (0, 4, 5))
+      val () = checkDef "a name only local declares" t ((2, 12), NONE)
+      val t = "val x = 1\\nval f = fn x => x\\nval y = x"
+      val () = checkDef "fn parameter" t ((1, 16), SOME (1, 11, 12))
+      val () = checkDef "after fn" t ((2, 8), SOME (0, 4, 5))
+      val t = "datatype d = A of int | B\\nval f = fn d => case d of A n => n | B => f"
+      val () = checkDef "case variable" t ((1, 33), SOME (1, 28, 29))
+      val () = checkDef "constructor with argument in a pattern" t ((1, 26), SOME (0, 13, 14))
+      val () = checkDef "constant constructor in a pattern" t ((1, 37), SOME (0, 24, 25))
+      val () = checkDef "f is not recursive" t ((1, 42), NONE)
+      val () = checkDef "handle"
+                 "exception E of int\\nval r = 1 handle E n => n"
+                 ((1, 24), SOME (1, 19, 20))
+      val t = "fun g {a, b = (c, d as e :: _)} = [a, b, c, d, e]"
+      val () = checkDef "record pun" t ((0, 35), SOME (0, 7, 8))
+      val () = checkDef "a record label binds nothing" t ((0, 38), NONE)
+      val () = checkDef "as-pattern" t ((0, 44), SOME (0, 18, 19))
+      val () = checkDef "infix pattern" t ((0, 47), SOME (0, 23, 24))
+      val t = "infix ++\\nfun op ++ (a, b) = a\\nval z = 1 ++ 2"
+      val () = checkDef "infix use" t ((2, 10), SOME (1, 7, 9))
+
+      val () = section "definition: name spaces and types"
+      val t = "type t = int\\nval t = 1\\nval u : t = t"
+      val () = checkDef "type name" t ((2, 8), SOME (0, 5, 6))
+      val () = checkDef "value of the same name" t ((2, 12), SOME (1, 4, 5))
+      val () = checkDef "record type label"
+                 "type a = int\\nval u : {a : a} = {a = 1}" ((1, 9), NONE)
+      val t = "type t = int\\ndatatype t = L | N of t * u withtype u = t list"
+      val () = checkDef "datatype is recursive" t ((1, 22), SOME (1, 9, 10))
+      val () = checkDef "withtype name" t ((1, 26), SOME (1, 37, 38))
+      val () = checkDef "a type is not" "type t = int\\ntype t = t list"
+                 ((1, 9), SOME (0, 5, 6))
+
+      val () = section "definition: modules"
+      val t = "structure S = struct val x = 1 structure T = struct val y = 2 end end\\nval y = S.x\\nval z = S.T.y"
+      val () = checkDef "S.x" t ((1, 10), SOME (0, 25, 26))
+      val () = checkDef "the S of S.x" t ((1, 8), SOME (0, 10, 11))
+      val () = checkDef "the T of S.T.y" t ((2, 10), SOME (0, 41, 42))
+      val () = checkDef "S.T.y" t ((2, 12), SOME (0, 56, 57))
+      val () = checkDef "S.y is not there" "structure S = struct val x = 1 end\\nval y = 1\\nval z = S.y"
+                 ((2, 10), NONE)
+      val () = checkDef "names of a structure stay inside"
+                 "structure S = struct val x = 1 end\\nval y = x" ((1, 8), NONE)
+      val t = "structure S = struct val x = 1 end\\nval x = 2 val y = 3\\nopen S\\nval z = (x, y)"
+      val () = checkDef "open brings a name in" t ((3, 9), SOME (0, 25, 26))
+      val () = checkDef "open leaves the others" t ((3, 12), SOME (1, 14, 15))
+      val t = "val x = 1\\nopen Elsewhere\\nval y = x\\nval z = y"
+      val () = checkDef "may come from an unknown open" t ((2, 8), NONE)
+      val () = checkDef "declared after an unknown open" t ((3, 8), SOME (2, 4, 5))
+      val t = "val x = 1\\nstructure S : sig val y : int end = struct val x = 2 val y = x end\\nopen S\\nval z = (x, y)"
+      val () = checkDef "a name the signature hides" t ((3, 9), SOME (0, 4, 5))
+      val () = checkDef "a name it shows" t ((3, 12), SOME (1, 57, 58))
+      val t = "val x = 1\\nstructure S : ELSEWHERE = struct val x = 2 end\\nval a = S.x\\nopen S\\nval b = x"
+      val () = checkDef "qualified through an unknown signature" t ((2, 10), SOME (1, 37, 38))
+      val () = checkDef "opened through an unknown signature" t ((4, 8), NONE)
+      val t = "signature A = sig type t val v : t end\\nfunctor F (X : A) = struct val w = X.v type t = X.t end\\nstructure R = F (struct type t = int val v = 1 end)\\nval q = R.w"
+      val () = checkDef "functor parameter" t ((1, 35), SOME (1, 11, 12))
+      val () = checkDef "value of a functor parameter" t ((1, 37), SOME (0, 29, 30))
+      val () = checkDef "signature" t ((1, 15), SOME (0, 10, 11))
+      val () = checkDef "type inside a signature" t ((0, 33), SOME (0, 23, 24))
+      val () = checkDef "functor" t ((2, 14), SOME (1, 8, 9))
+      val () = checkDef "functor result" t ((3, 10), SOME (1, 31, 32))
+      val () = checkDef "functor parameter with an unknown signature"
+                 "val v = 1\\nfunctor F (X : B) = struct val w = X.v end" ((1, 37), NONE)
+
+      val () = section "definition: null rather than a guess"
+      val () = checkDef "Basis name" "val y = length []" ((0, 8), NONE)
+      val () = checkDef "may be a constructor declared elsewhere"
+                 "fun f Red = Red" ((0, 12), NONE)
+      val () = checkDef "the same, in a nested match"
+                 "fun f x = case x of Red => case x of Red => Red" ((0, 45), NONE)
+      val () = checkDef "Basis constructor" "val nl = fn nil => nil" ((0, 19), NONE)
+      val () = checkDef "record label" "val a = 1\\nval r = {a = 2}" ((1, 9), NONE)
+      val () = checkDef "word in a comment" "val a = 1 (* a *)" ((0, 13), NONE)
+      val () = checkDef "document that does not parse" "val a = 1\\nval b = a )" ((1, 8), NONE)
+      val () = checkDef "UTF-16 columns on both sides"
+                 "val p = (\\\"\195\169\\\", fn q => q)" ((0, 22), SOME (0, 17, 18))
+
+      val () = section "hover follows scope"
+      fun checkHover name text (at, value) =
+        checkGolden name
+          (ask text (hoverReq at),
+           "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"contents\":{\"kind\":\"plaintext\",\"value\":\""
+           ^ value ^ "\"}}}")
+      val t = "val x = 1\\nfun x n = n\\ndatatype d = C\\nval y = (x, C, z)"
+      val () = checkHover "the declaration in scope" t ((3, 9), "fun x")
+      val () = checkHover "parameter" t ((1, 10), "val n")
+      val () = checkHover "constructor" t ((3, 12), "constructor C")
+      val () = checkHover "unknown name" t ((3, 15), "z")
+      val () = checkHover "document that does not parse"
+                 "fun x n = n\\nval y = x )" ((1, 8), "fun x")
     in () end
 
   fun run () = (reset (); runAll (); Harness.run ())

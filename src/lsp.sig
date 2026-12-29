@@ -7,6 +7,7 @@
 
    Capabilities: diagnostics (parse errors via sml-mlast), documentSymbol,
    hover, go-to-definition, and document formatting (delegated to sml-fmt).
+   Definition is null for a name the document does not resolve (see scope.sig).
 
    Lifecycle: from `uninitialized` (where `serve` starts), requests before
    `initialize` get error -32002. In every session, requests after `shutdown`
