@@ -12,6 +12,8 @@ signature FORMAT =
 sig
   (* Format a source string. *)
   val string : string -> string
-  (* Read a file and return its formatted contents. *)
+  (* Read a file and return its formatted contents. If it cannot be opened or
+     read, the Basis library's exception (normally IO.Io) passes through; the
+     stream is closed either way. *)
   val file   : string -> string
 end
