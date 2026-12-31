@@ -26,7 +26,7 @@ and [`sml-json`](https://github.com/sjqtentacles/sml-json) (JSON-RPC encoding).
 | `textDocument/documentSymbol`  | top-level `val`/`fun`/`type`/`structure`/… symbols |
 | `textDocument/hover`           | kind + name of the declaration the identifier refers to |
 | `textDocument/definition`      | jumps to the declaration in scope at that point; `null` when the file does not settle it (see below) |
-| `textDocument/formatting`      | a whole-document edit produced by `sml-fmt`; a document with comments is refused (`-32803`); the vendored `sml-fmt` keeps comments now, but the server does not rely on that yet |
+| `textDocument/formatting`      | a whole-document edit produced by `sml-fmt`, which keeps comments; no edit if the document does not parse |
 
 ## API
 
@@ -63,7 +63,7 @@ make all-tests   # both compilers
 make example     # run a sample transcript through the server core
 ```
 
-Both compilers report `143 passed, 0 failed` with byte-identical output. The
+Both compilers report `144 passed, 0 failed` with byte-identical output. The
 suite pins golden JSON-RPC responses for the lifecycle, diagnostics,
 documentSymbol, hover, go-to-definition, formatting, and error handling.
 
