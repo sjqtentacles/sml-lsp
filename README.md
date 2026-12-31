@@ -26,7 +26,7 @@ and [`sml-json`](https://github.com/sjqtentacles/sml-json) (JSON-RPC encoding).
 | `textDocument/documentSymbol`  | top-level `val`/`fun`/`type`/`structure`/… symbols |
 | `textDocument/hover`           | kind + name of the declaration the identifier refers to |
 | `textDocument/definition`      | jumps to the declaration in scope at that point; `null` when the file does not settle it (see below) |
-| `textDocument/formatting`      | a whole-document edit produced by `sml-fmt`; a document with comments is refused (`-32803`), as `sml-fmt` would delete them |
+| `textDocument/formatting`      | a whole-document edit produced by `sml-fmt`; a document with comments is refused (`-32803`); the vendored `sml-fmt` keeps comments now, but the server does not rely on that yet |
 
 ## API
 
