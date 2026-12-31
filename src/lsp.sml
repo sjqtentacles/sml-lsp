@@ -108,7 +108,7 @@ struct
       val (l2, c2) = fromPos text hi
     in jrange (l1, c1, l2, c2) end
 
-  (* ---- string escapes and comments ---- *)
+  (* ---- string escapes ---- *)
 
   (* Index just past the escape whose backslash is at `i`: a gap `\ ... \`,
      a control escape `\^c`, or a backslash and one character. *)
@@ -125,23 +125,6 @@ struct
       else if String.sub (s, i + 1) = #"^" then Int.min (i + 3, n)
       else i + 2
     end
-
-  (* Does the source hold a comment (outside string and char literals)? *)
-  fun hasComment s =
-    let
-      val n = String.size s
-      fun ch i = String.sub (s, i)
-      fun code i =
-        if i >= n then false
-        else if ch i = #"\"" then str (i + 1)
-        else if ch i = #"(" andalso i + 1 < n andalso ch (i + 1) = #"*" then true
-        else code (i + 1)
-      and str i =
-        if i >= n then false
-        else if ch i = #"\\" then str (escapeEnd (s, i))
-        else if ch i = #"\"" then code (i + 1)
-        else str (i + 1)
-    in code 0 end
 
   (* ---- symbol scanner (positions: 0-based line, UTF-16 character) ---- *)
 
@@ -354,10 +337,8 @@ struct
       case getDoc (st, uri) of
           NONE => JArr []
         | SOME text =>
-            (* sml-fmt re-prints the AST, which holds no comments *)
-            if hasComment text then
-              raise Reject (~32803, "cannot format: comments would be lost")
-            else
+            (* sml-fmt keeps comments, and gives nothing rather than other
+               code: no edit if it cannot format the text *)
             ((let
                 val formatted = Format.string text
                 val lines = String.fields (fn c => c = #"\n") text

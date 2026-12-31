@@ -174,22 +174,27 @@ struct
       val () = section "formatting keeps comments"
       fun formats name text =
         check name (has "\"newText\"" (ask text fmtReq))
-      fun refuses name text =
+      (* formatted, with the comment in the new text *)
+      fun keeps name text =
         check name (let val res = ask text fmtReq
-                    in errorIs ~32803 res andalso not (has "newText" res) end)
-      val () = refuses "comment -> -32803, no edit" "(* note *)\\nval x = 1\\n"
-      val () = refuses "trailing comment" "val x = 1 (* note *)"
-      val () = refuses "comment after a string with an escaped quote"
+                    in has "\"newText\"" res andalso has "(* note *)" res
+                       andalso not (has "\"error\"" res) end)
+      val () = keeps "comment above a declaration" "(* note *)\\nval x = 1\\n"
+      val () = keeps "trailing comment" "val x = 1 (* note *)"
+      val () = keeps "comment after a string with an escaped quote"
                  "val s = \\\"a\\\\\\\"b\\\" (* note *)"
-      val () = refuses "comment after a char literal of a quote"
+      val () = keeps "comment after a char literal of a quote"
                  "val c = #\\\"\\\\\\\"\\\" (* note *)"
+      val () = check "the edit is the text of sml-fmt"
+                 (has "\"newText\":\"(* note *)\\nval x = 1 (* one *)\\n\""
+                      (ask "(* note *)\\nval   x=1 (* one *)" fmtReq))
       val () = formats "comment opener inside a string is no comment"
                  "val s = \\\"(* no *)\\\""
       (* The backslash that closes a gap does not escape the next character, and
          \^\ is one escape, so both strings end at the quote that follows. *)
-      val () = refuses "comment after a string ending in a gap"
+      val () = keeps "comment after a string ending in a gap"
                  "val s = \\\"a\\\\\\n  \\\\\\\" (* note *)"
-      val () = refuses "comment after a string ending in \\^\\"
+      val () = keeps "comment after a string ending in \\^\\"
                  "val s = \\\"\\\\^\\\\\\\" (* note *)"
       val () = formats "comment opener in a string after one ending in a gap"
                  "val s = \\\"a\\\\\\n  \\\\\\\" val t = \\\"(* no *)\\\""
