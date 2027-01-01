@@ -8,3 +8,5 @@ $(SML_LIB)/basis/basis.mlb
 json.sig
 json.sml
 jsonPretty.sml
+jsonUtil.sig
+jsonUtil.sml
